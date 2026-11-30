@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.example
+temp/*
+!temp/.gitkeep
+*.log
+service-account.json
+credentials/
+*.json

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 
+import fs from 'node:fs';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -7,34 +8,36 @@ import rateLimit from 'express-rate-limit';
 
 import fotosRoutes from './routes/fotos.routes.js';
 
-import fs from 'node:fs';
-
-
 const app = express();
+const PORT = Number(process.env.PORT) || 3000;
 
-const PORT = Number(process.env.PORT || 3000);
+// La carpeta temporal no existe en un deploy nuevo.
+fs.mkdirSync('temp', { recursive: true });
+
+// Render está detrás de un proxy: así req.ip es la IP real del visitante.
+app.set('trust proxy', 1);
 
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' }
 }));
 
-fs.mkdirSync('temp', { recursive: true });   // la carpeta no existe en un deploy nuevo
+const origenesPermitidos = process.env.FRONTEND_URL
+  ?.split(',')
+  .map(origen => origen.trim())
+  .filter(Boolean);
 
-app.set('trust proxy', 1);                   // Render está detrás de un proxy
-
-app.get('/health', (_req, res) => {          // lo consulta el monitor
-  res.status(200).send('ok');
-});
+if (!origenesPermitidos?.length) {
+  console.warn('FRONTEND_URL no está definida: CORS queda abierto a cualquier origen.');
+}
 
 app.use(cors({
-  origin: process.env.FRONTEND_URL?.split(',')   // solo tu frontend, no "*"
+  origin: origenesPermitidos?.length ? origenesPermitidos : true
 }));
 
-const puerto = Number(process.env.PORT) || 3000; // Render te asigna el puerto
-app.listen(puerto, '0.0.0.0', () => {
-  console.log(`API funcionando en el puerto ${puerto}`);
+// Lo consulta el monitor para que el servicio no se duerma.
+app.get('/health', (_req, res) => {
+  res.status(200).send('ok');
 });
-app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -43,9 +46,13 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+app.use(express.json({ limit: '1mb' }));
+
+// En un salón todos los invitados salen por la misma IP (el WiFi del lugar),
+// así que el límite tiene que ser amplio o se bloquean entre ellos.
 const uploadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 10,
+  limit: 300,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: {
@@ -54,7 +61,6 @@ const uploadLimiter = rateLimit({
 });
 
 app.use('/api/fotos/subir', uploadLimiter);
-
 app.use('/api/fotos', fotosRoutes);
 
 app.use((
@@ -83,6 +89,7 @@ app.use((
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`Wedding Memories API funcionando en http://localhost:${PORT}`);
+// Un solo listen (antes había dos).
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Wedding Memories API funcionando en el puerto ${PORT}`);
 });

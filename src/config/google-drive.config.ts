@@ -14,5 +14,8 @@ export const drive = google.drive({
   auth: oauth2Client
 });
 
-export const DRIVE_FOLDER_ID =
-  process.env.GOOGLE_DRIVE_FOLDER_ID!;
+export const DRIVE_FOLDER_ID = process.env.GOOGLE_DRIVE_FOLDER_ID as string;
+
+if (!DRIVE_FOLDER_ID) {
+  throw new Error('Falta la variable GOOGLE_DRIVE_FOLDER_ID.');
+}

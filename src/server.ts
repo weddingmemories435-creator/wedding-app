@@ -23,7 +23,7 @@ app.use(helmet({
 
 const origenesPermitidos = process.env.FRONTEND_URL
   ?.split(',')
-  .map(origen => origen.trim())
+  .map(origen => origen.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
 if (!origenesPermitidos?.length) {

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import fs from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 
 import {
   subirOriginal,
@@ -16,8 +17,17 @@ import {
 } from '../services/firebase.service.js';
 
 import { generarMiniatura } from '../services/miniaturas.service.js';
-import { pipeline } from 'node:stream/promises';
 
+// Borra un archivo de Drive; si ya no existe (404) no es un error,
+// pero cualquier otro problema (permisos, red) sí se informa.
+async function borrarSiExiste(fileId: string): Promise<void> {
+  try {
+    await eliminarArchivo(fileId);
+  } catch (error: any) {
+    const estado = Number(error?.status ?? error?.code);
+    if (estado !== 404) throw error;
+  }
+}
 
 export async function subirFoto(
   req: Request,
@@ -92,6 +102,9 @@ export async function obtenerGaleria(
   try {
     const fotos = await listarFotos();
 
+    // Que el navegador nunca reutilice una lista vieja.
+    res.setHeader('Cache-Control', 'no-store');
+
     return res.json(fotos);
 
   } catch (error) {
@@ -116,10 +129,13 @@ export async function obtenerMiniatura(
       return res.status(404).end();
     }
 
-    const archivo = await obtenerArchivo(foto.thumbnailDriveFileId);
+    const archivo = await obtenerArchivo(
+      foto.thumbnailDriveFileId
+    );
 
     res.setHeader('Content-Type', 'image/jpeg');
-    res.setHeader('Cache-Control', 'private, max-age=300');
+    // La miniatura de un id nunca cambia: puede guardarse un día en el navegador.
+    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 
     await pipeline(archivo.data, res);
@@ -128,7 +144,9 @@ export async function obtenerMiniatura(
     console.error('Error al obtener miniatura:', error);
 
     if (!res.headersSent) {
-      res.status(404).json({ message: 'Miniatura no encontrada.' });
+      res.status(404).json({
+        message: 'Miniatura no encontrada.'
+      });
     }
   }
 }
@@ -139,6 +157,7 @@ export async function obtenerGaleriaAdmin(
 ) {
 
   try {
+    res.setHeader('Cache-Control', 'no-store');
     return res.json(await listarFotos());
   } catch {
     return res.status(500).json({
@@ -164,12 +183,16 @@ export async function descargarOriginal(
       `attachment; filename*=UTF-8''${encodeURIComponent(foto.nombre)}`
     );
 
-    archivo.data.on('error', () => res.destroy());
+    await pipeline(archivo.data, res);
 
-  } catch {
-    return res.status(404).json({
-      message: 'Fotografía no encontrada.'
-    });
+  } catch (error) {
+    console.error('Error al descargar original:', error);
+
+    if (!res.headersSent) {
+      res.status(404).json({
+        message: 'Fotografía no encontrada.'
+      });
+    }
   }
 }
 
@@ -182,9 +205,12 @@ export async function eliminarFoto(
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const foto = await buscarFoto(id);
 
-await eliminarArchivo(foto.driveFileId).catch(() => {});
-await eliminarArchivo(foto.thumbnailDriveFileId).catch(() => {});
-await borrarRegistroFoto(id);
+    // Si Drive falla por algo que no sea "no existe", se corta acá y el
+    // registro se conserva: así nunca queda un archivo huérfano en Drive.
+    await borrarSiExiste(foto.driveFileId);
+    await borrarSiExiste(foto.thumbnailDriveFileId);
+
+    await borrarRegistroFoto(id);
 
     return res.json({
       message: 'Fotografía eliminada correctamente.'
